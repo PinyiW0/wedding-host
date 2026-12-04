@@ -32,7 +32,7 @@
 | R1 | 接受 | `guest-link.ts` | HMAC 連結無過期（業務約束） | 記錄殘餘風險 |
 | R2 | 接受 | `guests/display-names`、`flowers` | 簽名者可列全賓客姓名（公開頁設計） | 記錄殘餘風險 |
 | R3 | 接受 | `rate-limit.ts` | in-memory 限流於 serverless 為單實例 | 記錄殘餘風險 |
-| R4 | 接受 | `app/layouts/default.vue`、`server/utils/jwt.ts` | 登出不撤銷 server 端 JWT（7 天重用視窗） | 記錄殘餘風險 |
+| R4 | 部分修補 | `app/layouts/default.vue`、`server/utils/jwt.ts`、`server/middleware/auth.ts` | 登出不撤銷 server 端 JWT（7 天重用視窗） | 重設密碼即作廢該帳號所有 JWT（issue #234）；登出仍只清本機，記錄殘餘風險 |
 
 ---
 
@@ -112,12 +112,16 @@
 - **判斷**：本專案為低併發婚禮 SaaS，單一來源的腳本化爆破是主要威脅面，單實例限流已顯著提高門檻，且不需新增資料表／migration（維持 gate 穩定）。
 - **升級路徑**：若實際出現濫用，改為 DB／KV 後端的共享限流（以 `login_attempts` 表或 Upstash Redis）。**目前接受單實例限制**。
 
-### R4 — 登出不撤銷 server 端 JWT（issue #147）
-登出只做 `useAuthStore().clearAuth()` 清 client 狀態（`app/layouts/default.vue`），沒有 logout 端點。`verifyAuthToken`（`server/utils/jwt.ts`）只驗簽名與 `exp`，不查撤銷名單，因此**已登出的 token 在簽發後 7 天內（`jwtExpiresIn`）仍可被接受**——若該字串在登出前已被第三方取得（共用電腦、側錄），登出動作擋不住它。
+### R4 — 登出不撤銷 server 端 JWT（issue #147；重設密碼作廢見 issue #234）
+登出只做 `useAuthStore().clearAuth()` 清 client 狀態（`app/layouts/default.vue`），沒有 logout 端點。因此**已登出的 token 在簽發後 7 天內（`jwtExpiresIn`）仍可被接受**——若該字串在登出前已被第三方取得（共用電腦、側錄），登出動作擋不住它。
 
-- **緩解**：認證中介層每次請求都回查 `users`／`reception_accounts`，帳號一旦刪除即失效（`docs/architecture.md` §4.2），故「移除人員」這條路徑是即時生效的；token 僅存於 `sameSite: 'lax'` 的 cookie，未寫入 localStorage。
-- **判斷**：加 revocation 需要一張 token 黑名單表＋每請求查詢，對低併發婚禮 SaaS 的成本效益不成比例；主要威脅（帳號離職／被移除）已由回查帳號涵蓋。
-- **殘餘風險接受**：登出後最長 7 天的 token 重用視窗。需要立刻全面失效時，輪換 `NUXT_JWT_SECRET`（所有既有 token 一次作廢）。
+- **已修補（issue #234）：重設密碼即作廢該帳號所有 token**。`users`／`reception_accounts` 各有一欄 `token_version`，JWT 簽發時把當下的值寫進 `ver`；認證中介層每次請求本來就回查帳號那一列，順手比對兩者，對不上回 401。`POST /api/v1/admins` 是 public 路由、不經中介層，自己呼叫 `verifyAuthToken` 驗請求者，所以在端點內做同樣的比對（`admins/index.post.ts`）——**之後新增任何不經中介層、自己驗 token 的端點，都必須自行比對 `tokenVersion`**。兩支重設密碼端點（`users/[userId].patch.ts`、`reception-accounts/[accountId].patch.ts`）在同一句 UPDATE 把版本號 +1，所以重設前簽發的 token 從下一次請求起失效，其他帳號不受影響。不需要黑名單表，也不多任何查詢（每次已登入的請求多讀出 1 個整數）。
+- **相容規則**：完全沒有 `ver` 的 token 是 #234 上線前簽發的，讀成 0（不把已登入的人踢掉）；有 `ver` 就必須是非負安全整數，否則整張無效（`verifyAuthToken`）。
+- **其他緩解**：帳號一旦刪除即失效（`docs/architecture.md` §4.2）；token 僅存於 `sameSite: 'lax'` 的 cookie，未寫入 localStorage。
+- **為什麼登出不跟著作廢**：版本號是整個帳號一起作廢。接待帳號常是多台裝置共用，一台按登出會把其他台全部踢掉。要做到「只登出這一台」得改成每次登入一筆紀錄的名冊制，成本效益不成比例。
+- **殘餘風險接受**：登出後最長 7 天的 token 重用視窗——懷疑外流時重設該帳號密碼即可收掉（管理者自己的密碼見 `docs/ops.md`「管理員密碼救援」）。需要全站立刻失效時，輪換 `NUXT_JWT_SECRET`（所有既有 token 一次作廢）。
+- **回滾會讓作廢失效**：回滾到 #234 之前的版本時，舊程式不看 `ver`，已作廢但未到期的 token 會重新被接受。因外流而重設過密碼、之後又必須回滾時，同時輪換 `NUXT_JWT_SECRET`（`docs/ops.md`「作廢某個帳號的登入憑證」）。
+- **驗收**：`scripts/verify-token-revocation.mjs` 對 enforced 模式的伺服器走完整流程（gate 跑 open 模式，無效 token 會退回預設管理員，測不到 401）；單元測試 `test/unit/{jwt,auth-middleware,password-reset-token-version,admin-register-token-version}.spec.ts` 分別守憑證格式、中介層比對、端點遞增、建立管理員端點的自行比對。
 - **相關限制**：本專案無 refresh token，JWT 到期即硬登出——使用者可能在操作中途被踢回登入頁。要改善須另補 `/auth/refresh` 端點與 rotation，屆時本條的撤銷設計需一併重評。
 
 ### R5 — 新人自己那場的公開頁讀取與出席回覆免簽章（issue #163，2026-09-16）

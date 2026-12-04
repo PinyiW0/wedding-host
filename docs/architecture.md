@@ -143,7 +143,7 @@ setResponseStatus(201) / 回傳 XxxEvent
 - `server/middleware/auth.ts` 統一把關，流程：
   1. `classifyRoute()`（`server/utils/route-auth.ts`）將路由分類為 `public / share / guest / role / staff / auth`（`role`＝角色版流程、`staff`＝流程表全表與角色清單，見 §4.3）；share 裡公開頁、出席回覆與賓客版流程自己會打的六支另標 `open`
   2. `isLandingOpen()`：open 路由 × 新人自己那場（`runtimeConfig.public.landingWeddingId`）＝免簽章例外（issue #163，`docs/security.md` R5）
-  3. 解析 Bearer token → 回查 `users` 或 `reception_accounts`（已刪帳號視為無效）
+  3. 解析 Bearer token → 回查 `users` 或 `reception_accounts`（已刪帳號視為無效；token 的 `ver` 與該列 `token_version` 對不上也視為無效——重設密碼會把版本號 +1，見 `docs/security.md` R4；`POST /api/v1/admins` 分類為 public、不經這一步，在端點內自行做同樣的比對）
   4. `hasWeddingScope()` 婚禮範圍授權（不符回 403）+ `assertRouteRole()` 角色授權（管理者放行、`adminOnly` 擋新人、接待員限白名單正則）
   5. `enforced` 下無效 token 回 401、分享／賓客連結驗簽章；`open` 下退回預設管理員（相容 e2e）
   6. 例外路由不驗簽章，遇到沒有這場權限的登入或無效 token 也不擋：當成沒登入放行、不掛 `authUser`

@@ -123,7 +123,7 @@ orders: orderId (= 藍新 MerchantOrderNo，primary key)、weddingId、plan、
 
 - **Email 驗證＋忘記密碼**：需要寄信服務（Resend 或 SES），這是目前完全沒有的能力
 - **登入頻率限制**：login endpoint 加 rate limiting（同 IP／同帳號），擋暴力嘗試
-- **Token 撤銷**：目前 JWT 到期前無法作廢；補 refresh token 機制或維護撤銷清單，處理「裝置遺失」「帳號被盜改密碼」場景
+- **Token 撤銷**：重設密碼已會作廢該帳號所有 JWT（issue #234，`docs/security.md` R4），「帳號被盜改密碼」已涵蓋；還沒有的是使用者自助改密碼、登出即作廢、只踢掉單一裝置（「裝置遺失」場景），這部分要補每次登入一筆紀錄的名冊制或 refresh token
 
 **方向判斷：屆時評估買而不是做**（Clerk／Supabase Auth／Auth.js）。理由：認證出包是致命傷、又不是本產品的差異化。但有一個保留條件——LINE Login 是台灣婚禮場景的硬需求且已自建可用，遷移時必須確認外包方案能掛 LINE OAuth，否則採混合式（帳密外包、LINE 綁定自留）。
 
@@ -189,7 +189,7 @@ orders: orderId (= 藍新 MerchantOrderNo，primary key)、weddingId、plan、
 | 訊號 | 動作 | 對應章節 |
 |------|------|---------|
 | 決定開始收費 | 隱私權政策＋條款＋資料生命週期（先）→ 方案分層 → 藍新金流 | §5 → §2 → §3 |
-| 第一個非朋友使用者 | Email 驗證／忘記密碼／rate limiting／token 撤銷 | §4 |
+| 第一個非朋友使用者 | Email 驗證／忘記密碼／rate limiting／token 撤銷（重設密碼作廢已做，剩登出與單一裝置） | §4 |
 | 付費使用者 > 0 | Staging 環境＋uptime 監控 | §7 |
 | 第一張客訴 | 客服後台＋audit log | §7、§5 |
 | 同一天兩場以上婚禮 | 群發佇列化＋婚禮日 runbook＋壓測 | §6 |
