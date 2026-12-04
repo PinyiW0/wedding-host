@@ -22,7 +22,11 @@ async function assertAdminRegisterAllowed(event: H3Event): Promise<void> {
     throw createError({ statusCode: 401, statusMessage: '請先登入' })
   }
   const [requester] = await db.select().from(users).where(and(eq(users.userId, payload.userId), isNull(users.deletedAt)))
-  if (!requester || requester.role !== '管理者') {
+  // issue #234：本端點不經中介層，須自行比對憑證版本號；重設密碼前簽發的舊憑證視為無效
+  if (!requester || requester.tokenVersion !== payload.tokenVersion) {
+    throw createError({ statusCode: 401, statusMessage: '登入已過期，請重新登入' })
+  }
+  if (requester.role !== '管理者') {
     throw createError({ statusCode: 403, statusMessage: '只有管理者可以建立管理員帳號' })
   }
 }

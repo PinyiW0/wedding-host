@@ -12,14 +12,15 @@ import { ensureDbReady, useDb } from '../db'
 import { receptionAccounts, users, weddings } from '../db/schema'
 import { getMockCurrentUser } from '../mock/data/users'
 
-// JWT 主體回查為完整使用者（帳號已刪除則視為無效）
+// JWT 主體回查為完整使用者（帳號已刪除、或憑證版本號對不上則視為無效）
+// 版本號在重設密碼時 +1：重設前簽發的憑證從下一次請求起失效（issue #234）
 async function resolveAuthUser(payload: AuthTokenPayload): Promise<MockUser | null> {
   const db = useDb()
   const [user] = await db.select().from(users).where(eq(users.userId, payload.userId))
   if (user && !user.deletedAt)
-    return user
+    return user.tokenVersion === payload.tokenVersion ? user : null
   const [account] = await db.select().from(receptionAccounts).where(eq(receptionAccounts.accountId, payload.userId))
-  if (account) {
+  if (account && account.tokenVersion === payload.tokenVersion) {
     return {
       userId: account.accountId,
       username: account.username,

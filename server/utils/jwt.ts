@@ -1,10 +1,12 @@
 import { jwtVerify, SignJWT } from 'jose'
 
-// JWT payload：身分三要素，其餘資訊由 server 端以 userId 回查
+// JWT payload：身分三要素＋憑證版本號，其餘資訊由 server 端以 userId 回查
 export interface AuthTokenPayload {
   userId: string
   role: string
   weddingId: string | null
+  // 簽發當下帳號的 tokenVersion；中介層拿它比對資料列，對不上＝已被重設密碼作廢（issue #234）
+  tokenVersion: number
 }
 
 function secretKey(): Uint8Array {
@@ -12,7 +14,7 @@ function secretKey(): Uint8Array {
 }
 
 export async function signAuthToken(payload: AuthTokenPayload): Promise<string> {
-  return await new SignJWT({ role: payload.role, weddingId: payload.weddingId })
+  return await new SignJWT({ role: payload.role, weddingId: payload.weddingId, ver: payload.tokenVersion })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(payload.userId)
     .setIssuedAt()
@@ -26,10 +28,16 @@ export async function verifyAuthToken(token: string): Promise<AuthTokenPayload |
     const { payload } = await jwtVerify(token, secretKey())
     if (!payload.sub)
       return null
+    // 完全沒有 ver 的憑證是 issue #234 上線前簽發的，當成 0（不把已登入的人踢掉）；
+    // 有 ver 就必須是非負安全整數，其他型別一律整張作廢，不做寬鬆轉型
+    const tokenVersion = 'ver' in payload ? payload.ver : 0
+    if (typeof tokenVersion !== 'number' || !Number.isSafeInteger(tokenVersion) || tokenVersion < 0)
+      return null
     return {
       userId: payload.sub,
       role: typeof payload.role === 'string' ? payload.role : '',
       weddingId: typeof payload.weddingId === 'string' ? payload.weddingId : null,
+      tokenVersion,
     }
   }
   catch {
