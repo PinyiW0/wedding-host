@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3'
 import type { CoupleAccountEvent, UpdateCoupleAccountBody } from '../../../../app/types/api/users'
 
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { useDb } from '../../../db'
 import { users, weddings } from '../../../db/schema'
@@ -44,7 +44,8 @@ export default defineEventHandler(async (event: H3Event): Promise<CoupleAccountE
   }
 
   const updated = Object.keys(patch).length
-    ? (await db.update(users).set(patch).where(eq(users.userId, userId)).returning())[0]!
+    // 重設密碼＝作廢這個帳號所有既有登入憑證：版本號在同一句 UPDATE 內 +1（issue #234）
+    ? (await db.update(users).set({ ...patch, ...(body.password ? { tokenVersion: sql`${users.tokenVersion} + 1` } : {}) }).where(eq(users.userId, userId)).returning())[0]!
     : target
   return {
     userId: updated.userId,

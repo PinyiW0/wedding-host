@@ -23,6 +23,8 @@ export const users = pgTable('users', {
   role: text().notNull(),
   weddingId: text(),
   deletedAt: text(),
+  // 登入憑證版本號：重設密碼時 +1，JWT 的 ver 對不上就視為已作廢（issue #234）
+  tokenVersion: integer().notNull().default(0),
 })
 
 export const receptionAccounts = pgTable('reception_accounts', {
@@ -31,6 +33,8 @@ export const receptionAccounts = pgTable('reception_accounts', {
   weddingId: text().notNull(),
   username: text().notNull(),
   passwordHash: text().notNull(),
+  // 登入憑證版本號：語意同 users.tokenVersion（issue #234）
+  tokenVersion: integer().notNull().default(0),
   // (weddingId, username) 唯一：DB 層兜底併發建帳撞名（handler 的 check-then-insert 之外）（issue #71）
   // 複合索引最左前綴亦服務原本的 weddingId 查詢
 }, t => [uniqueIndex().on(t.weddingId, t.username)])

@@ -152,7 +152,8 @@ for (const viewport of VIEWPORTS) {
         const before = (await add.boundingBox())!.y
         await scrollToBottom(dialog.getByRole('list'))
         await expectReachable(add)
-        expect(Math.abs((await add.boundingBox())!.y - before)).toBeLessThan(1)
+        // 門檻 2 像素：捲到底後按鈕實測位移約 1.4 像素（main 上亦然），1 像素會誤判；真的被擠走時位移是整列高度（issue #234 決策留言）
+        expect(Math.abs((await add.boundingBox())!.y - before)).toBeLessThan(2)
       })
 
       test('清單捲到底，最後一個角色能複製連結、改名、移除', async ({ page, context }) => {

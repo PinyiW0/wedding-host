@@ -38,7 +38,7 @@ export default defineEventHandler(async (event: H3Event): Promise<UserLoggedInEv
       username: user.username,
       role: user.role,
       weddingId: user.weddingId,
-      accessToken: await signAuthToken({ userId: user.userId, role: user.role, weddingId: user.weddingId }),
+      accessToken: await signAuthToken({ userId: user.userId, role: user.role, weddingId: user.weddingId, tokenVersion: user.tokenVersion }),
     }
   }
 
@@ -59,6 +59,6 @@ export default defineEventHandler(async (event: H3Event): Promise<UserLoggedInEv
     username: account.username,
     role: '接待員',
     weddingId: account.weddingId,
-    accessToken: await signAuthToken({ userId: account.accountId, role: '接待員', weddingId: account.weddingId }),
+    accessToken: await signAuthToken({ userId: account.accountId, role: '接待員', weddingId: account.weddingId, tokenVersion: account.tokenVersion }),
   }
 })

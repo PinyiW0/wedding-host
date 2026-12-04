@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3'
 import type { ReceptionAccountCreatedEvent, UpdateReceptionAccountBody } from '../../../../../../app/types/api/accounts'
 
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, ne, sql } from 'drizzle-orm'
 
 import { useDb } from '../../../../../db'
 import { receptionAccounts } from '../../../../../db/schema'
@@ -42,7 +42,8 @@ export default defineEventHandler(async (event: H3Event): Promise<ReceptionAccou
   const [updated] = await db.update(receptionAccounts)
     .set({
       ...(body.username ? { username: body.username } : {}),
-      ...(body.password ? { passwordHash: hashPassword(body.password) } : {}),
+      // 重設密碼＝作廢這個帳號所有既有登入憑證（issue #234）
+      ...(body.password ? { passwordHash: hashPassword(body.password), tokenVersion: sql`${receptionAccounts.tokenVersion} + 1` } : {}),
     })
     .where(eq(receptionAccounts.accountId, accountId))
     .returning()

@@ -51,8 +51,10 @@ beforeAll(async () => {
   vi.stubGlobal('verifyLinkSig', (sig: string) => sig === 'w.ok')
   vi.stubGlobal('verifyRoleLinkSig', (sig: string, _weddingId: string, roleId: string) => sig === `r.${roleId}.ok`)
   vi.stubGlobal('verifyStaffLinkSig', (sig: string) => sig === 's.ok')
-  // 'valid' 當成驗得過的 token，其餘一律視為無效／過期
-  vi.stubGlobal('verifyAuthToken', async (token: string) => token === 'valid' ? { userId: 'acc-1' } : null)
+  // 'valid' 當成驗得過、版本號 0 的 token（issue #234 上線前簽發的憑證也讀成 0）；
+  // 'valid-v1' 是重設過一次密碼之後簽發的；其餘一律視為無效／過期
+  const tokenVersions: Record<string, number> = { 'valid': 0, 'valid-v1': 1 }
+  vi.stubGlobal('verifyAuthToken', async (token: string) => token in tokenVersions ? { userId: 'acc-1', tokenVersion: tokenVersions[token] } : null)
   handler = (await import('../../server/middleware/auth')).default as Handler
 })
 
@@ -81,10 +83,16 @@ async function run(event: H3Event): Promise<number> {
   }
 }
 
-// 接待員帳號：綁在哪一場由參數決定
-function loginAsReceptionist(weddingId: string) {
+// 接待員帳號：綁在哪一場、資料列的憑證版本號由參數決定
+function loginAsReceptionist(weddingId: string, tokenVersion = 0) {
   dbRows.set(users, [])
-  dbRows.set(receptionAccounts, [{ accountId: 'acc-1', username: 'desk', weddingId }])
+  dbRows.set(receptionAccounts, [{ accountId: 'acc-1', username: 'desk', weddingId, tokenVersion }])
+}
+
+// users 表的帳號（管理者：跨場放行，不必另外準備婚禮資料）
+function loginAsAdmin(tokenVersion = 0) {
+  dbRows.set(users, [{ userId: 'acc-1', username: 'admin', role: '管理者', weddingId: null, deletedAt: null, tokenVersion }])
+  dbRows.set(receptionAccounts, [])
 }
 
 const api = (weddingId: string, sub = '') => `/api/v1/weddings/${weddingId}${sub}`
@@ -151,6 +159,48 @@ describe('auth 中介層：訪客身上帶的登入（enforced）', () => {
     const event = makeEvent('GET', api(LANDING), 'valid')
     expect(await run(event)).toBe(0)
     expect(event.context.authUser).toMatchObject({ userId: 'acc-1', role: '接待員', weddingId: LANDING })
+  })
+})
+
+// 重設密碼會把資料列的版本號 +1：重設前簽發的憑證要從下一次請求起失效（issue #234）。
+// 守的是接線：resolveAuthUser 少比一張表、或比對寫反，jwt.spec.ts 仍是綠的，這裡會轉紅
+describe('auth 中介層：登入憑證版本號（enforced，issue #234）', () => {
+  it('接待員：憑證與資料列版本號相同 → 走登入身分', async () => {
+    loginAsReceptionist(LANDING, 1)
+    const event = makeEvent('GET', api(LANDING, '/guests'), 'valid-v1')
+    expect(await run(event)).toBe(0)
+    expect(event.context.authUser).toMatchObject({ userId: 'acc-1', role: '接待員' })
+  })
+
+  it('接待員：重設密碼前簽發的憑證 → 401', async () => {
+    loginAsReceptionist(LANDING, 1)
+    expect(await run(makeEvent('GET', api(LANDING, '/guests'), 'valid'))).toBe(401)
+  })
+
+  it('users 表的帳號：憑證與資料列版本號相同 → 走登入身分', async () => {
+    loginAsAdmin(1)
+    const event = makeEvent('GET', api(OTHER, '/guests'), 'valid-v1')
+    expect(await run(event)).toBe(0)
+    expect(event.context.authUser).toMatchObject({ userId: 'acc-1', role: '管理者' })
+  })
+
+  it('users 表的帳號：重設密碼前簽發的憑證 → 401', async () => {
+    loginAsAdmin(1)
+    expect(await run(makeEvent('GET', api(OTHER, '/guests'), 'valid'))).toBe(401)
+  })
+
+  it('上線前簽發、沒有版本號的憑證（讀成 0）：沒重設過密碼可用，重設一次後 401', async () => {
+    loginAsAdmin(0)
+    expect(await run(makeEvent('GET', api(OTHER, '/guests'), 'valid'))).toBe(0)
+    loginAsAdmin(1)
+    expect(await run(makeEvent('GET', api(OTHER, '/guests'), 'valid'))).toBe(401)
+  })
+
+  it('版本號對不上的憑證打新人那場的 open 路由 → 當成沒登入放行、不掛 authUser', async () => {
+    loginAsReceptionist(LANDING, 1)
+    const event = makeEvent('GET', api(LANDING, '/rsvp-config'), 'valid')
+    expect(await run(event)).toBe(0)
+    expect(event.context.authUser).toBeUndefined()
   })
 })
 

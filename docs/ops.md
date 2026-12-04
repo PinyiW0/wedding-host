@@ -71,10 +71,11 @@ DSN 未設定時 Sentry 完全停用（本機 dev / e2e 零影響），設定後
 ### 狀況 B：接待頁跳「資料載入失敗」
 
 1. 換一台裝置或無痕視窗開接待頁。只有一台壞 → 那台重新登入；全部都壞 → 往下做。
+   - 所有接待裝置同時被踢回登入頁 → 有人剛重設了接待帳號的密碼（重設會登出該帳號的所有裝置，issue #234）。向新人確認新密碼，每一台重新登入即可，不是故障。
 2. 開瀏覽器開發者工具的 Network，找出回 `500` 或 `403` 的那支請求。
 3. `403` → 帳號權限問題。確認登入的是接待帳號、網址的 `weddingId` 是這一場（案例：issue #222）。
 4. `500` → 多半是新 migration 沒套用。照下方「常見故障排查」的「某頁一進去就跳『資料載入失敗』」那一列處理。
-5. 十分鐘內修不好 → 在 Vercel → Deployments 找上一個正常的 Production 部署，按 Promote to Production（回滾）。回滾不會還原資料庫結構，帶 migration 的版本要先確認舊程式碼能配新結構。
+5. 十分鐘內修不好 → 在 Vercel → Deployments 找上一個正常的 Production 部署，按 Promote to Production（回滾）。回滾不會還原資料庫結構，帶 migration 的版本要先確認舊程式碼能配新結構。回滾到 issue #234 之前的版本還有一個副作用，見下方「作廢某個帳號的登入憑證」。
 
 ### 狀況 C：Vercel 端的問題
 
@@ -82,6 +83,17 @@ DSN 未設定時 Sentry 完全停用（本機 dev / e2e 零影響），設定後
 2. 部署失敗 → 對上一個 Ready 的部署按 Promote to Production。
 3. 帳號顯示被暫停（超過 Hobby 上限）→ 只能升級 Pro 或聯絡 Vercel；等待期間改用紙本名單。
 4. 部署正常但全站打不開 → 看 <https://www.vercel-status.com>。
+
+### 作廢某個帳號的登入憑證（issue #234）
+
+懷疑某個帳號的登入憑證外流，或要把某個帳號的所有裝置登出時用。
+
+1. **婚禮當天動接待帳號前先通知接待組長**：重設接待帳號密碼會讓所有接待裝置在下一次輪詢（5 秒內）被踢回登入頁，每一台都要用新密碼重新登入。
+2. 重設那個帳號的密碼：新人帳號在管理端 `/users`，接待帳號在婚禮內「帳號設定」，管理者自己的帳號照下方「管理員密碼救援」。重設前簽發的憑證從下一次請求起回 401，其他帳號不受影響。
+3. 要全站所有人立刻登出 → 在 Vercel 輪換 `NUXT_JWT_SECRET` 後重新部署。
+4. **回滾的邊界**：回滾到 issue #234 之前的版本時，舊程式不看憑證版本號，第 2 步作廢掉、但還沒滿 7 天的憑證會重新被接受。因外流而重設過密碼、之後又必須回滾時，同時做第 3 步。
+
+只改帳號名稱或顯示名稱不會登出任何人；按「登出」只清那一台裝置，不影響其他裝置。
 
 ### 事前準備（婚禮前一天）
 
@@ -105,7 +117,8 @@ unset PW
 
 ```sql
 -- 2) Neon Console → SQL Editor，貼上整串 scrypt$...（username 大小寫敏感）
-update users set password_hash = '貼上雜湊' where username = 'andrea' and deleted_at is null;
+-- token_version + 1：把這個帳號改密碼前簽發的登入憑證一起作廢（issue #234；管理端 UI 重設時由程式自動做）
+update users set password_hash = '貼上雜湊', token_version = token_version + 1 where username = 'andrea' and deleted_at is null;
 -- 顯示 UPDATE 1 = 成功；UPDATE 0 = 沒對到帳號，先 select username from users 確認
 ```
 
